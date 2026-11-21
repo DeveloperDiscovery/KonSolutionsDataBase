@@ -1,0 +1,82 @@
+/* ============================================================================
+   98 - ELIMINAR UN BOTON DE OPCION DE APLICACION CON LOS REGISTROS QUE LO REFERENCIAN
+   ----------------------------------------------------------------------------
+   Error: "The DELETE statement conflicted with the REFERENCE constraint FK_OPCIONES_PROCESOS_ESTADOS_FLUJOS_APLICACIONES_OPCIONES_BOTONES".
+   PROC_SEGURIDAD_APLICACIONES_OPCIONES_BOTONES_DELETE ahora elimina, en la misma transaccion, los registros del boton en sus tablas con FK:
+   ESTANDAR.OPCIONES_PROCESOS_ESTADOS_FLUJOS_DEPENDENCIA, ESTANDAR.OPCIONES_PROCESOS_ESTADOS_FLUJOS, EXTERNO.SNIPPETS y SEGURIDAD.ROLES_USUARIOS_APLICACIONES_OPCIONES_BOTONES,
+   y luego el boton. Las FK NO se modifican. Si algo mas lo referencia, sigue el mensaje normal de integridad. Se puede ejecutar varias veces. HAZ BACKUP ANTES.
+   ============================================================================ */
+CREATE OR ALTER PROCEDURE [dbo].[PROC_SEGURIDAD_APLICACIONES_OPCIONES_BOTONES_DELETE]
+(
+    @COD_APLICACION COD_APLICACION
+    ,@COD_OPCION_APLICACION COD_OPCION_APLICACION
+    ,@COD_BOTON_OPCION COD_BOTON_OPCION
+)
+AS
+SET NOCOUNT ON
+SET ANSI_NULLS OFF
+SET XACT_ABORT ON
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+SET QUOTED_IDENTIFIER OFF
+BEGIN
+	DECLARE @DES_MENSAJE_IMPOSIBLE_ELIMINAR_REFERENCIAS_TABLAS		DES_2XL = dbo.FNCN_MENSAJE_DESCRIPCION('KEY_IMPOSIBLE_ELIMINAR_REFERENCIAS_TABLAS')
+	DECLARE @DES_MENSAJE_IMPOSIBLE_ELIMINAR_REGISTRO_INEXISTENTE	DES_2XL = dbo.FNCN_MENSAJE_DESCRIPCION('KEY_IMPOSIBLE_ELIMINAR_REGISTRO_INEXISTENTE')
+	DECLARE @DES_MENSAJE_ERROR										DES_2XL	= SPACE(0)
+	DECLARE @NUM_ERROR												VAL_ENTERO
+	DECLARE @DES_ERROR_MOTOR										DES_2XL
+
+    BEGIN TRY
+		BEGIN TRANSACTION
+        -----------------------------------------------------------
+        -- Eliminación.
+        -- No se verifican las FK de antemano: el motor las conoce
+        -- mejor y siempre está al día. Si alguna lo impide, el
+        -- CATCH traduce el error 547 al mensaje del sistema.
+        -----------------------------------------------------------
+        -- Se eliminan primero los registros del boton en las tablas que lo referencian (script 98), en orden: dependencias de los flujos,
+        -- flujos de estado, snippets y permisos por rol. (Los reportes del boton se eliminan solos: su FK es en cascada.)
+        DELETE FROM ESTANDAR.OPCIONES_PROCESOS_ESTADOS_FLUJOS_DEPENDENCIA
+        WHERE [COD_APLICACION] = @COD_APLICACION AND [COD_OPCION_APLICACION] = @COD_OPCION_APLICACION AND [COD_BOTON_OPCION] = @COD_BOTON_OPCION;
+
+        DELETE FROM ESTANDAR.OPCIONES_PROCESOS_ESTADOS_FLUJOS
+        WHERE [COD_APLICACION] = @COD_APLICACION AND [COD_OPCION_APLICACION] = @COD_OPCION_APLICACION AND [COD_BOTON_OPCION] = @COD_BOTON_OPCION;
+
+        DELETE FROM EXTERNO.SNIPPETS
+        WHERE [COD_APLICACION] = @COD_APLICACION AND [COD_OPCION_APLICACION] = @COD_OPCION_APLICACION AND [COD_BOTON_OPCION] = @COD_BOTON_OPCION;
+
+        DELETE FROM SEGURIDAD.ROLES_USUARIOS_APLICACIONES_OPCIONES_BOTONES
+        WHERE [COD_APLICACION] = @COD_APLICACION AND [COD_OPCION_APLICACION] = @COD_OPCION_APLICACION AND [COD_BOTON_OPCION] = @COD_BOTON_OPCION;
+
+        DELETE FROM SEGURIDAD.APLICACIONES_OPCIONES_BOTONES
+        WHERE [COD_APLICACION] = @COD_APLICACION AND [COD_OPCION_APLICACION] = @COD_OPCION_APLICACION AND [COD_BOTON_OPCION] = @COD_BOTON_OPCION;
+
+        IF	@@ROWCOUNT = 0
+	        BEGIN
+            RAISERROR(@DES_MENSAJE_IMPOSIBLE_ELIMINAR_REGISTRO_INEXISTENTE, 16, 1);
+        END
+		COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+		SELECT	@NUM_ERROR = ERROR_NUMBER(), @DES_ERROR_MOTOR = ERROR_MESSAGE();
+
+		IF	@@TRANCOUNT > 0
+			ROLLBACK TRANSACTION;
+
+		-- 547 = violación de integridad referencial. Es el caso esperable al
+		-- borrar algo que todavía está en uso, así que se responde con el
+		-- mensaje del sistema y no con el texto crudo del motor.
+		IF	@NUM_ERROR = 547
+			BEGIN
+			SET	@DES_MENSAJE_ERROR = @DES_MENSAJE_IMPOSIBLE_ELIMINAR_REFERENCIAS_TABLAS + SPACE(1) + @DES_ERROR_MOTOR;
+			RAISERROR(@DES_MENSAJE_ERROR, 16, 1);
+			RETURN;
+		END
+
+		SELECT	ERROR_NUMBER()   AS ErrorNumber,
+				ERROR_MESSAGE()  AS ErrorMessage,
+				ERROR_LINE()     AS ErrorLine,
+				ERROR_PROCEDURE() AS ErrorProcedure;
+		THROW;
+    END CATCH
+END
+GO
